@@ -46,8 +46,6 @@
   #loading { position: fixed; inset: 0; background: #0a0e1a; color: white; display: flex; align-items: center; justify-content: center; flex-direction: column; z-index: 100; font-size: 18px; }
   .spinner { width: 50px; height: 50px; border: 4px solid rgba(255,255,255,0.2); border-top-color: #4a90e2; border-radius: 50%; animation: spin 1s linear infinite; margin-bottom: 20px; }
   @keyframes spin { to { transform: rotate(360deg); } }
-  
-  #wheelInfo { position: fixed; top: 70px; left: 10px; background: rgba(0,0,0,0.8); color: #0f0; padding: 8px; font: 11px monospace; z-index: 50; display: none; }
 </style>
 </head>
 <body>
@@ -73,8 +71,6 @@
     </div>
   </div>
 </div>
-
-<div id="wheelInfo"></div>
 
 <div id="controls">
   <div style="display:flex;gap:15px;">
@@ -223,7 +219,7 @@ placeholder.position.y = 0.6;
 placeholder.castShadow = true;
 car.add(placeholder);
 
-const wheels = { all: [] };
+const wheels = { front: [], rear: [] };
 const headlights = [];
 const bulbs = [];
 let lightsOn = false;
@@ -245,10 +241,9 @@ loader.load(
     model.position.x = -center.x * scale;
     model.position.z = -center.z * scale;
     
-    // РАЗВОРАЧИВАЕМ МОДЕЛЬ НА 180° — перед машины теперь смотрит в -Z
     model.rotation.y = Math.PI;
     
-    // Ищем колёса
+    const wheelParts = [];
     model.traverse((child) => {
       if (child.isMesh) {
         child.castShadow = true;
@@ -257,19 +252,32 @@ loader.load(
         if (name.includes('rim') || name.includes('tire') || 
             name.includes('brake_disc') || name.includes('brembo') || 
             name.includes('logo_plane')) {
-          wheels.all.push(child);
+          wheelParts.push(child);
         }
       }
     });
     
-    // Показываем инфо о колёсах
-    const wheelInfo = document.getElementById('wheelInfo');
-    wheelInfo.style.display = 'block';
-    wheelInfo.textContent = `Колёс найдено: ${wheels.all.length}\nНажми газ — проверим вращение`;
-    setTimeout(() => { wheelInfo.style.display = 'none'; }, 5000);
-    console.log('Колёс найдено:', wheels.all.length);
+    // Определяем передние и задние колёса по позиции
+    // После разворота модели: передние колёса имеют меньший Z в мировых координатах
+    const carWorldPos = new THREE.Vector3();
+    car.getWorldPosition(carWorldPos);
     
-    // ФАРЫ — добавляем ВНУТРЬ model, чтобы они повернулись вместе с машиной
+    wheelParts.forEach(part => {
+      const worldPos = new THREE.Vector3();
+      part.getWorldPosition(worldPos);
+      const relZ = worldPos.z - carWorldPos.z;
+      
+      // Передние колёса: relZ < 0 (ближе к "носу" машины)
+      // Задние колёса: relZ > 0 (ближе к "хвосту" машины)
+      if (relZ < 0) {
+        wheels.front.push(part);
+      } else {
+        wheels.rear.push(part);
+      }
+    });
+    
+    console.log('Передних колёс:', wheels.front.length, 'Задних колёс:', wheels.rear.length);
+    
     function createHeadlight(xPos) {
       const light = new THREE.SpotLight(0xfff0dd, 0, 80, Math.PI / 5, 0.5, 1.5);
       light.position.set(xPos, 0.5, -1.8);
@@ -374,6 +382,7 @@ document.getElementById('startBtn').addEventListener('click', () => {
 
 const clock = new THREE.Clock();
 const speedEl = document.getElementById('speedVal');
+let steeringAngle = 0;
 
 function animate() {
   requestAnimationFrame(animate);
@@ -384,6 +393,8 @@ function animate() {
   const friction = 3;
   const maxSpeed = 25;
   const turnSpeed = 1.5;
+  const maxSteering = 0.5; // ~30 градусов
+  const steeringSpeed = 2.5;
   
   if (input.gas) speed += accel * dt;
   else if (input.brake) speed -= brakeForce * dt;
@@ -391,6 +402,20 @@ function animate() {
   
   speed = Math.max(-maxSpeed * 0.4, Math.min(maxSpeed, speed));
   if (Math.abs(speed) < 0.1 && !input.gas && !input.brake) speed = 0;
+  
+  // Поворот передних колёс
+  if (input.left) {
+    steeringAngle = Math.min(maxSteering, steeringAngle + steeringSpeed * dt);
+  } else if (input.right) {
+    steeringAngle = Math.max(-maxSteering, steeringAngle - steeringSpeed * dt);
+  } else {
+    // Возврат в центр
+    if (Math.abs(steeringAngle) > 0.01) {
+      steeringAngle -= Math.sign(steeringAngle) * steeringSpeed * dt * 0.5;
+    } else {
+      steeringAngle = 0;
+    }
+  }
   
   if (Math.abs(speed) > 0.5) {
     const turnDir = speed > 0 ? 1 : -1;
@@ -404,13 +429,21 @@ function animate() {
   car.position.copy(carPos);
   car.rotation.y = carYaw;
   
-  // ВРАЩЕНИЕ КОЛЁС — пробуем ось Y (вертикальную), так как модель повёрнута
-  if (wheels.all.length > 0) {
-    const wheelSpin = speed * dt * 0.8;
-    wheels.all.forEach(w => {
-      w.rotation.y -= wheelSpin;
-    });
-  }
+  // ВРАЩЕНИЕ КОЛЁС
+  // При движении вперёд (speed > 0): колёса крутятся назад (отрицательное вращение)
+  // При движении назад (speed < 0): колёса крутятся вперёд (положительное вращение)
+  const wheelSpin = speed * dt * 0.8;
+  
+  // Задние колёса — только вращение
+  wheels.rear.forEach(w => {
+    w.rotation.x -= wheelSpin;
+  });
+  
+  // Передние колёса — вращение + поворот
+  wheels.front.forEach(w => {
+    w.rotation.x -= wheelSpin;
+    w.rotation.y = steeringAngle;
+  });
   
   camYaw += (targetYaw - camYaw) * 0.1;
   camPitch += (targetPitch - camPitch) * 0.1;
