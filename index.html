@@ -206,7 +206,6 @@ loader.load('car.glb', (gltf) => {
     clusters.push(cluster);
   });
   
-  // Создаём pivot'ы для задних колёс
   const rearPivots = [];
   const frontPositions = [];
   
@@ -217,43 +216,49 @@ loader.load('car.glb', (gltf) => {
     
     const localCenter = model.worldToLocal(worldCenter.clone());
     
-    const pivot = new THREE.Group();
-    pivot.position.copy(localCenter);
-    pivot.quaternion.copy(model.quaternion);
-    model.add(pivot);
-    
-    cluster.forEach(n => {
-      const wPos = new THREE.Vector3(); n.getWorldPosition(wPos);
-      const wQuat = new THREE.Quaternion(); n.getWorldQuaternion(wQuat);
-      const wScale = new THREE.Vector3(); n.getWorldScale(wScale);
-      n.parent.remove(n);
-      pivot.add(n);
-      n.position.copy(wPos).sub(worldCenter);
-      n.quaternion.copy(wQuat);
-      n.scale.copy(wScale);
-    });
-    
     if (localCenter.z > 0) {
-      // Это переднее колесо — запоминаем позицию, но НЕ добавляем pivot
+      // ПЕРЕДНЕЕ колесо: запоминаем позицию и УДАЛЯЕМ оригинальные меши!
       frontPositions.push(localCenter.clone());
+      cluster.forEach(n => { if (n.parent) n.parent.remove(n); });
     } else {
-      // Это заднее колесо — добавляем pivot
-      wheels.rear.push(pivot);
+      // ЗАДНЕЕ колесо: создаём pivot
+      const pivot = new THREE.Group();
+      pivot.position.copy(localCenter);
+      pivot.quaternion.copy(model.quaternion);
+      pivot.rotation.order = 'YXZ'; // ← ИСПРАВЛЕНИЕ "ВОСЬМЁРКИ"
+      model.add(pivot);
+      
+      cluster.forEach(n => {
+        const wPos = new THREE.Vector3(); n.getWorldPosition(wPos);
+        const wQuat = new THREE.Quaternion(); n.getWorldQuaternion(wQuat);
+        const wScale = new THREE.Vector3(); n.getWorldScale(wScale);
+        n.parent.remove(n);
+        pivot.add(n);
+        n.position.copy(wPos).sub(worldCenter);
+        n.quaternion.copy(wQuat);
+        n.scale.copy(wScale);
+      });
+      
+      rearPivots.push(pivot);
     }
   });
   
-  // Создаём копии задних колёс для передних позиций
-  wheels.rear.forEach((rearPivot, idx) => {
+  // Клонируем задние pivot'ы на позиции передних колёс
+  rearPivots.forEach((rearPivot, idx) => {
     if (idx < frontPositions.length) {
-      // Клонируем pivot
       const frontPivot = rearPivot.clone();
       frontPivot.position.copy(frontPositions[idx]);
+      frontPivot.rotation.order = 'YXZ'; // ← тоже важно для копии
+      frontPivot.rotation.x = 0;
+      frontPivot.rotation.y = 0;
+      frontPivot.rotation.z = 0;
       model.add(frontPivot);
       wheels.front.push(frontPivot);
     }
   });
   
-  console.log(`Задних колёс: ${wheels.rear.length}, Передних (копий): ${wheels.front.length}`);
+  wheels.rear = rearPivots;
+  console.log(`Задних: ${wheels.rear.length}, Передних: ${wheels.front.length}`);
   
   // Фары
   function createHeadlight(xPos) {
@@ -361,14 +366,14 @@ function animate() {
   car.position.copy(carPos);
   car.rotation.y = carYaw;
   
-  // Вращение задних колёс
+  // Задние — только вращение
   const spin = speed * dt * 1.5;
   wheels.rear.forEach(p => { p.rotation.x += spin; });
   
-  // Вращение и поворот передних колёс (копий)
+  // Передние — вращение + руль (порядок YXZ решает "восьмёрку")
   wheels.front.forEach(p => {
-    p.rotation.x += spin;
-    p.rotation.y = steeringAngle;
+    p.rotation.y = steeringAngle; // сначала руль вокруг вертикали
+    p.rotation.x += spin;         // потом вращение вокруг своей (повёрнутой) оси
   });
   
   camYaw += (targetYaw - camYaw) * 0.1;
