@@ -180,7 +180,7 @@ loader.load('car.glb', (gltf) => {
   model.position.x = -center.x * scale;
   model.position.z = -center.z * scale;
   
-  // Ищем колёса по всем объектам
+  // Ищем колёса
   const wheelNodes = [];
   model.traverse((child) => {
     if (child.isMesh) { child.castShadow = true; child.receiveShadow = true; }
@@ -212,21 +212,20 @@ loader.load('car.glb', (gltf) => {
   
   dbg += `Кластеров (колёс): ${clusters.length}\n`;
   
-  // === ИСПРАВЛЕНИЕ: создаём pivot с НУЛЕВЫМ вращением ===
-  // Локальные оси pivot = осям модели, поэтому поворот по Y = поворот руля без "восьмёрки"
-  clusters.forEach(cluster => {
-    // Центр в МИРОВЫХ координатах
+  // === ИСПРАВЛЕНИЕ: создаём pivot с ориентацией model ===
+  clusters.forEach((cluster, idx) => {
+    // Центр в мировых координатах
     const worldCenter = new THREE.Vector3();
     cluster.forEach(n => { const w = new THREE.Vector3(); n.getWorldPosition(w); worldCenter.add(w); });
     worldCenter.divideScalar(cluster.length);
     
-    // Переводим в ЛОКАЛЬНЫЕ координаты модели
+    // Переводим в локальные координаты model
     const localCenter = model.worldToLocal(worldCenter.clone());
     
-    // Создаём pivot с нулевым вращением (ориентация = ориентации модели)
+    // Создаём pivot с ориентацией model (копируем кватернион)
     const pivot = new THREE.Group();
     pivot.position.copy(localCenter);
-    // pivot.rotation = (0, 0, 0) по умолчанию — это ключ к исправлению "восьмёрки"!
+    pivot.quaternion.copy(model.quaternion); // Ключевое исправление!
     model.add(pivot);
     
     // Перемещаем детали внутрь pivot
@@ -236,15 +235,15 @@ loader.load('car.glb', (gltf) => {
       const wScale = new THREE.Vector3(); n.getWorldScale(wScale);
       n.parent.remove(n);
       pivot.add(n);
-      // Позиция относительно pivot (в мировых координатах, т.к. pivot.rotation = 0)
+      // Позиция относительно pivot (в мировых координатах, т.к. pivot имеет ориентацию model)
       n.position.copy(wPos).sub(worldCenter);
       n.quaternion.copy(wQuat);
       n.scale.copy(wScale);
     });
     
     // Переднее/заднее по локальной Z
-    if (localCenter.z > 0) wheels.front.push(pivot);
-    else wheels.rear.push(pivot);
+    if (localCenter.z > 0) wheels.front.push({ pivot, side: localCenter.x > 0 ? 'right' : 'left' });
+    else wheels.rear.push({ pivot, side: localCenter.x > 0 ? 'right' : 'left' });
   });
   
   dbg += `Передних: ${wheels.front.length}, Задних: ${wheels.rear.length}\n`;
@@ -360,13 +359,16 @@ function animate() {
   // === ВРАЩЕНИЕ КОЛЁС ===
   const spin = speed * dt * 1.5;
   
-  // Задние: инвертировал знак (теперь крутятся в правильную сторону)
-  wheels.rear.forEach(p => { p.rotation.x += spin; });
+  // Задние
+  wheels.rear.forEach(w => { w.pivot.rotation.x += spin; });
   
-  // Передние: инвертировал вращение + инвертировал поворот руля
-  wheels.front.forEach(p => { 
-    p.rotation.x += spin; 
-    p.rotation.y = -steeringAngle; // Инвертировано: вправо = вправо
+  // Передние — поворот руля с учётом стороны
+  wheels.front.forEach(w => { 
+    w.pivot.rotation.x += spin;
+    // Для левого и правого колеса поворот должен быть в одну сторону
+    // Но из-за ориентации pivot может потребоваться разный знак
+    const steerSign = w.side === 'left' ? 1 : -1;
+    w.pivot.rotation.y = steeringAngle * steerSign;
   });
   
   camYaw += (targetYaw - camYaw) * 0.1;
