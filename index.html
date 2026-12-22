@@ -31,7 +31,6 @@
   #loading { position: fixed; inset: 0; background: #0a0e1a; color: white; display: flex; align-items: center; justify-content: center; flex-direction: column; z-index: 100; font-size: 18px; }
   .spinner { width: 50px; height: 50px; border: 4px solid rgba(255,255,255,0.2); border-top-color: #4a90e2; border-radius: 50%; animation: spin 1s linear infinite; margin-bottom: 20px; }
   @keyframes spin { to { transform: rotate(360deg); } }
-  #debug { position: fixed; top: 70px; left: 10px; background: rgba(0,0,0,0.9); color: #0f0; padding: 10px; font: 12px monospace; z-index: 50; max-width: 300px; }
 </style>
 </head>
 <body>
@@ -51,7 +50,6 @@
     </div>
   </div>
 </div>
-<div id="debug">Загрузка...</div>
 <div id="controls">
   <div style="display:flex;gap:15px;">
     <button class="btn" id="btnLeft">◀</button>
@@ -161,7 +159,7 @@ const placeholder = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.8, 4), new THREE
 placeholder.position.y = 0.6; placeholder.castShadow = true;
 car.add(placeholder);
 
-const wheels = { front: [], rear: [] };
+const wheels = { rear: [], front: [] };
 const headlights = [];
 const bulbs = [];
 let lightsOn = false;
@@ -192,8 +190,6 @@ loader.load('car.glb', (gltf) => {
     }
   });
   
-  let dbg = `Найдено узлов колёс: ${wheelNodes.length}\n`;
-  
   // Группируем по позиции
   const clusters = [];
   const used = new Set();
@@ -210,45 +206,54 @@ loader.load('car.glb', (gltf) => {
     clusters.push(cluster);
   });
   
-  dbg += `Кластеров (колёс): ${clusters.length}\n`;
+  // Создаём pivot'ы для задних колёс
+  const rearPivots = [];
+  const frontPositions = [];
   
-  // === ИСПРАВЛЕНИЕ: создаём pivot с ориентацией model ===
-  clusters.forEach((cluster, idx) => {
-    // Центр в мировых координатах
+  clusters.forEach(cluster => {
     const worldCenter = new THREE.Vector3();
     cluster.forEach(n => { const w = new THREE.Vector3(); n.getWorldPosition(w); worldCenter.add(w); });
     worldCenter.divideScalar(cluster.length);
     
-    // Переводим в локальные координаты model
     const localCenter = model.worldToLocal(worldCenter.clone());
     
-    // Создаём pivot с ориентацией model (копируем кватернион)
     const pivot = new THREE.Group();
     pivot.position.copy(localCenter);
-    pivot.quaternion.copy(model.quaternion); // Ключевое исправление!
+    pivot.quaternion.copy(model.quaternion);
     model.add(pivot);
     
-    // Перемещаем детали внутрь pivot
     cluster.forEach(n => {
       const wPos = new THREE.Vector3(); n.getWorldPosition(wPos);
       const wQuat = new THREE.Quaternion(); n.getWorldQuaternion(wQuat);
       const wScale = new THREE.Vector3(); n.getWorldScale(wScale);
       n.parent.remove(n);
       pivot.add(n);
-      // Позиция относительно pivot (в мировых координатах, т.к. pivot имеет ориентацию model)
       n.position.copy(wPos).sub(worldCenter);
       n.quaternion.copy(wQuat);
       n.scale.copy(wScale);
     });
     
-    // Переднее/заднее по локальной Z
-    if (localCenter.z > 0) wheels.front.push({ pivot, side: localCenter.x > 0 ? 'right' : 'left' });
-    else wheels.rear.push({ pivot, side: localCenter.x > 0 ? 'right' : 'left' });
+    if (localCenter.z > 0) {
+      // Это переднее колесо — запоминаем позицию, но НЕ добавляем pivot
+      frontPositions.push(localCenter.clone());
+    } else {
+      // Это заднее колесо — добавляем pivot
+      wheels.rear.push(pivot);
+    }
   });
   
-  dbg += `Передних: ${wheels.front.length}, Задних: ${wheels.rear.length}\n`;
-  dbg += 'Нажми ГАЗ';
-  document.getElementById('debug').textContent = dbg;
+  // Создаём копии задних колёс для передних позиций
+  wheels.rear.forEach((rearPivot, idx) => {
+    if (idx < frontPositions.length) {
+      // Клонируем pivot
+      const frontPivot = rearPivot.clone();
+      frontPivot.position.copy(frontPositions[idx]);
+      model.add(frontPivot);
+      wheels.front.push(frontPivot);
+    }
+  });
+  
+  console.log(`Задних колёс: ${wheels.rear.length}, Передних (копий): ${wheels.front.length}`);
   
   // Фары
   function createHeadlight(xPos) {
@@ -356,19 +361,14 @@ function animate() {
   car.position.copy(carPos);
   car.rotation.y = carYaw;
   
-  // === ВРАЩЕНИЕ КОЛЁС ===
+  // Вращение задних колёс
   const spin = speed * dt * 1.5;
+  wheels.rear.forEach(p => { p.rotation.x += spin; });
   
-  // Задние
-  wheels.rear.forEach(w => { w.pivot.rotation.x += spin; });
-  
-  // Передние — поворот руля с учётом стороны
-  wheels.front.forEach(w => { 
-    w.pivot.rotation.x += spin;
-    // Для левого и правого колеса поворот должен быть в одну сторону
-    // Но из-за ориентации pivot может потребоваться разный знак
-    const steerSign = w.side === 'left' ? 1 : -1;
-    w.pivot.rotation.y = steeringAngle * steerSign;
+  // Вращение и поворот передних колёс (копий)
+  wheels.front.forEach(p => {
+    p.rotation.x += spin;
+    p.rotation.y = steeringAngle;
   });
   
   camYaw += (targetYaw - camYaw) * 0.1;
