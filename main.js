@@ -1,12 +1,6 @@
 import * as THREE from 'three';
 import { createCar } from './car.js';
 
-// ============================================================
-// TODO: В будущем подключить модули карты и графики:
-// import { createMap } from './map.js';
-// import { setupGraphics } from './graphics.js';
-// ============================================================
-
 // === РЕНДЕРЕР ===
 const canvas = document.getElementById('canvas');
 const renderer = new THREE.WebGLRenderer({ 
@@ -49,20 +43,27 @@ scene.add(sun);
 const hemi = new THREE.HemisphereLight(0x87ceeb, 0xf0f8ff, 0.8);
 scene.add(hemi);
 
-// ============================================================
-// TODO: Здесь будет инициализация карты
-// const map = createMap(scene);
-// ============================================================
-
-// ============================================================
-// TODO: Здесь будет настройка графики (bloom, шейдеры и т.д.)
-// setupGraphics(renderer, scene, camera);
-// ============================================================
-
 // === МАШИНА ===
 const car = createCar(scene);
 
-// === КАМЕРА: управление пальцем ===
+// === ВИДЫ КАМЕРЫ ===
+const cameraModes = ['third', 'first', 'side'];
+let currentCameraMode = 0;
+
+function switchCamera() {
+  currentCameraMode = (currentCameraMode + 1) % cameraModes.length;
+  const mode = cameraModes[currentCameraMode];
+  
+  // Сброс углов камеры
+  targetYaw = 0;
+  targetPitch = 0.2;
+  camYaw = 0;
+  camPitch = 0.2;
+  
+  console.log('Камера:', mode);
+}
+
+// === КАМЕРА: управление пальцем (более отзывчивое) ===
 let camYaw = 0, camPitch = 0.2, targetYaw = 0, targetPitch = 0.2;
 let isDragging = false, lastX = 0, lastY = 0;
 
@@ -74,9 +75,11 @@ canvas.addEventListener('pointerdown', (e) => {
 window.addEventListener('pointerup', () => isDragging = false);
 window.addEventListener('pointermove', (e) => {
   if (!isDragging) return;
-  targetYaw -= (e.clientX - lastX) * 0.005;
-  // Инвертировано: палец вверх = камера вверх
-  targetPitch = Math.max(-0.3, Math.min(1.2, targetPitch + (e.clientY - lastY) * 0.005));
+  const dx = e.clientX - lastX;
+  const dy = e.clientY - lastY;
+  // Увеличенная чувствительность
+  targetYaw -= dx * 0.008;
+  targetPitch = Math.max(-0.3, Math.min(1.2, targetPitch + dy * 0.008));
   lastX = e.clientX; 
   lastY = e.clientY;
 });
@@ -87,6 +90,72 @@ lightsBtn.addEventListener('click', () => {
   const isOn = car.toggleLights();
   lightsBtn.classList.toggle('on', isOn);
 });
+
+// === КНОПКА СМЕНЫ КАМЕРЫ ===
+const cameraBtn = document.getElementById('cameraBtn');
+cameraBtn.addEventListener('click', switchCamera);
+
+// === ПАУЗА ===
+let isPaused = false;
+const pauseBtn = document.getElementById('pauseBtn');
+const pauseMenu = document.getElementById('pauseMenu');
+const resumeBtn = document.getElementById('resumeBtn');
+const respawnBtn = document.getElementById('respawnBtn');
+const settingsBtn = document.getElementById('settingsBtn');
+const settingsMenu = document.getElementById('settingsMenu');
+const backBtn = document.getElementById('backBtn');
+
+pauseBtn.addEventListener('click', () => {
+  isPaused = true;
+  pauseMenu.style.display = 'flex';
+});
+
+resumeBtn.addEventListener('click', () => {
+  isPaused = false;
+  pauseMenu.style.display = 'none';
+});
+
+respawnBtn.addEventListener('click', () => {
+  // Респавн машины в начало
+  car.getState().carPos.set(0, 0, 0);
+  car.getState().speed = 0;
+  car.getState().carYaw = 0;
+  isPaused = false;
+  pauseMenu.style.display = 'none';
+});
+
+settingsBtn.addEventListener('click', () => {
+  settingsMenu.style.display = 'flex';
+});
+
+backBtn.addEventListener('click', () => {
+  settingsMenu.style.display = 'none';
+});
+
+// === НАСТРОЙКИ ===
+const showFpsCheckbox = document.getElementById('showFps');
+const fpsCounter = document.getElementById('fpsCounter');
+let showFps = false;
+
+showFpsCheckbox.addEventListener('change', (e) => {
+  showFps = e.target.checked;
+  fpsCounter.style.display = showFps ? 'block' : 'none';
+});
+
+// === FPS СЧЁТЧИК ===
+let frameCount = 0;
+let lastFpsTime = performance.now();
+const fpsEl = document.getElementById('fpsVal');
+
+function updateFps() {
+  frameCount++;
+  const now = performance.now();
+  if (now - lastFpsTime >= 1000) {
+    fpsEl.textContent = frameCount;
+    frameCount = 0;
+    lastFpsTime = now;
+  }
+}
 
 // === СКРЫТИЕ ПОДСКАЗКИ ===
 document.getElementById('startBtn').addEventListener('click', () => {
@@ -101,28 +170,57 @@ const clock = new THREE.Clock();
 
 function animate() {
   requestAnimationFrame(animate);
+  
+  updateFps();
+  
+  if (isPaused) {
+    renderer.render(scene, camera);
+    return;
+  }
+  
   const dt = Math.min(clock.getDelta(), 0.05);
 
-  // Обновляем машину (физика, колёса, движение)
+  // Обновляем машину
   car.update(dt);
 
-  // Камера следует за машиной
+  // Камера в зависимости от режима
   const pos = car.getPos();
   const yaw = car.getYaw();
+  const state = car.getState();
   
-  camYaw += (targetYaw - camYaw) * 0.1;
-  camPitch += (targetPitch - camPitch) * 0.1;
+  camYaw += (targetYaw - camYaw) * 0.15; // Быстрее следование
+  camPitch += (targetPitch - camPitch) * 0.15;
   
-  const camDist = 8, camHeight = 3;
-  camera.position.set(
-    pos.x + Math.sin(yaw + camYaw) * camDist * Math.cos(camPitch),
-    pos.y + camHeight + Math.sin(camPitch) * camDist,
-    pos.z + Math.cos(yaw + camYaw) * camDist * Math.cos(camPitch)
-  );
-  camera.lookAt(pos.x, pos.y + 1.2, pos.z);
+  const mode = cameraModes[currentCameraMode];
+  
+  if (mode === 'third') {
+    // Вид сзади
+    const camDist = 8, camHeight = 3;
+    camera.position.set(
+      pos.x + Math.sin(yaw + camYaw) * camDist * Math.cos(camPitch),
+      pos.y + camHeight + Math.sin(camPitch) * camDist,
+      pos.z + Math.cos(yaw + camYaw) * camDist * Math.cos(camPitch)
+    );
+    camera.lookAt(pos.x, pos.y + 1.2, pos.z);
+  } else if (mode === 'first') {
+    // Вид от первого лица (из кабины)
+    const firstPersonOffset = new THREE.Vector3(0, 1.1, -0.3);
+    firstPersonOffset.applyAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
+    camera.position.copy(pos).add(firstPersonOffset);
+    
+    const lookAtOffset = new THREE.Vector3(0, 1.0, -10);
+    lookAtOffset.applyAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
+    camera.lookAt(pos.clone().add(lookAtOffset));
+  } else if (mode === 'side') {
+    // Вид сбоку
+    const sideOffset = new THREE.Vector3(6, 2, 0);
+    sideOffset.applyAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
+    camera.position.copy(pos).add(sideOffset);
+    camera.lookAt(pos.x, pos.y + 1, pos.z);
+  }
 
   // Спидометр
-  speedEl.textContent = Math.round(Math.abs(car.getState().speed) * 3.6);
+  speedEl.textContent = Math.round(Math.abs(state.speed) * 3.6);
 
   renderer.render(scene, camera);
 }
