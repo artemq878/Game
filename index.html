@@ -46,6 +46,8 @@
   #loading { position: fixed; inset: 0; background: #0a0e1a; color: white; display: flex; align-items: center; justify-content: center; flex-direction: column; z-index: 100; font-size: 18px; }
   .spinner { width: 50px; height: 50px; border: 4px solid rgba(255,255,255,0.2); border-top-color: #4a90e2; border-radius: 50%; animation: spin 1s linear infinite; margin-bottom: 20px; }
   @keyframes spin { to { transform: rotate(360deg); } }
+  
+  #debug { position: fixed; top: 70px; left: 10px; background: rgba(0,0,0,0.9); color: #0f0; padding: 10px; font: 12px monospace; z-index: 50; max-width: 300px; }
 </style>
 </head>
 <body>
@@ -71,6 +73,8 @@
     </div>
   </div>
 </div>
+
+<div id="debug">Загрузка...</div>
 
 <div id="controls">
   <div style="display:flex;gap:15px;">
@@ -113,11 +117,10 @@ scene.fog = new THREE.Fog(0x8fa8c4, 30, 120);
 const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 500);
 camera.position.set(0, 3, 8);
 
-// === БОЛЬШЕ СВЕТА ===
-const ambient = new THREE.AmbientLight(0xd0dce8, 1.0); // Было 0.6, стало 1.0
+const ambient = new THREE.AmbientLight(0xd0dce8, 1.0);
 scene.add(ambient);
 
-const sun = new THREE.DirectionalLight(0xfff8e8, 1.8); // Было 1.2, стало 1.8
+const sun = new THREE.DirectionalLight(0xfff8e8, 1.8);
 sun.position.set(20, 30, 10);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
@@ -129,7 +132,6 @@ sun.shadow.camera.near = 0.5;
 sun.shadow.camera.far = 100;
 scene.add(sun);
 
-// Дополнительный заполняющий свет
 const fillLight = new THREE.DirectionalLight(0xa0b8d0, 0.5);
 fillLight.position.set(-10, 10, -10);
 scene.add(fillLight);
@@ -226,9 +228,11 @@ placeholder.castShadow = true;
 car.add(placeholder);
 
 const wheels = { front: [], rear: [] };
+const allWheelObjects = [];
 const headlights = [];
 const bulbs = [];
 let lightsOn = false;
+let debugInfo = '';
 
 const loader = new GLTFLoader();
 loader.load(
@@ -247,106 +251,77 @@ loader.load(
     model.position.x = -center.x * scale;
     model.position.z = -center.z * scale;
     
-    // Собираем все части колёс
-    const wheelParts = [];
+    // Собираем ВСЕ объекты модели
+    const allObjects = [];
+    model.traverse((child) => {
+      if (child.isMesh || child.isObject3D) {
+        allObjects.push(child);
+      }
+    });
+    
+    debugInfo = `Всего объектов: ${allObjects.length}\n\n`;
+    
+    // Ищем колёса по именам
+    const wheelCandidates = [];
     model.traverse((child) => {
       if (child.isMesh) {
         child.castShadow = true;
         child.receiveShadow = true;
         const name = child.name.toLowerCase();
         if (name.includes('rim') || name.includes('tire') || 
-            name.includes('brake_disc') || name.includes('brembo') || 
-            name.includes('logo_plane')) {
-          wheelParts.push(child);
+            name.includes('wheel') || name.includes('brake_disc') || 
+            name.includes('brembo') || name.includes('logo_plane')) {
+          wheelCandidates.push(child);
         }
       }
     });
     
-    // Группируем части по колёсам (4 кластера по позиции)
-    const wheelGroups = [];
-    const used = new Set();
+    debugInfo += `Найдено кандидатов на колёса: ${wheelCandidates.length}\n\n`;
     
-    for (let i = 0; i < wheelParts.length; i++) {
-      if (used.has(i)) continue;
-      
-      const group = [wheelParts[i]];
-      used.add(i);
-      
-      const pos1 = new THREE.Vector3();
-      wheelParts[i].getWorldPosition(pos1);
-      
-      // Ищем все части рядом (в радиусе 0.5м)
-      for (let j = i + 1; j < wheelParts.length; j++) {
-        if (used.has(j)) continue;
-        const pos2 = new THREE.Vector3();
-        wheelParts[j].getWorldPosition(pos2);
-        if (pos1.distanceTo(pos2) < 0.5) {
-          group.push(wheelParts[j]);
-          used.add(j);
-        }
+    // Показываем имена первых 10 кандидатов
+    wheelCandidates.slice(0, 10).forEach((w, i) => {
+      debugInfo += `${i+1}. ${w.name}\n`;
+    });
+    
+    // Пробуем найти родителей (OBJ группы)
+    const wheelParents = [];
+    wheelCandidates.forEach(w => {
+      if (w.parent && w.parent !== model) {
+        wheelParents.push(w.parent);
       }
-      
-      wheelGroups.push(group);
-    }
+    });
     
-    console.log('Найдено колёс (групп):', wheelGroups.length);
+    debugInfo += `\nРодителей колёс: ${wheelParents.length}\n`;
     
-    // Для каждой группы создаём обёртку и определяем переднее/заднее
-    wheelGroups.forEach(group => {
-      // Находим центр группы
-      const center = new THREE.Vector3();
-      group.forEach(p => {
-        const wp = new THREE.Vector3();
-        p.getWorldPosition(wp);
-        center.add(wp);
-      });
-      center.divideScalar(group.length);
-      
-      // Определяем переднее или заднее (по Z в мировых координатах)
-      const carWorldPos = new THREE.Vector3();
-      car.getWorldPosition(carWorldPos);
-      const relZ = center.z - carWorldPos.z;
-      
-      // Создаём группу-обёртку в модели
-      const wrapper = new THREE.Group();
-      wrapper.position.copy(center);
-      // Компенсируем поворот модели, чтобы группа была в локальных координатах
-      // Но проще: добавляем wrapper в model и перемещаем части туда
-      
-      // Перемещаем все части из их родителей в wrapper
-      group.forEach(part => {
-        const worldPos = new THREE.Vector3();
-        const worldQuat = new THREE.Quaternion();
-        const worldScale = new THREE.Vector3();
-        part.getWorldPosition(worldPos);
-        part.getWorldQuaternion(worldQuat);
-        part.getWorldScale(worldScale);
-        
-        // Отсоединяем от старого родителя
-        part.parent.remove(part);
-        
-        // Добавляем в wrapper с сохранением мировой позиции
-        wrapper.add(part);
-        part.position.copy(worldPos).sub(wrapper.position);
-        part.quaternion.copy(worldQuat);
-        part.scale.copy(worldScale);
-      });
-      
-      model.add(wrapper);
+    // Используем родителей если есть, иначе сами меши
+    const objectsToRotate = wheelParents.length > 0 ? wheelParents : wheelCandidates;
+    
+    debugInfo += `Будем вращать: ${objectsToRotate.length} объектов\n`;
+    
+    // Определяем передние/задние по позиции
+    const carWorldPos = new THREE.Vector3();
+    car.getWorldPosition(carWorldPos);
+    
+    objectsToRotate.forEach(obj => {
+      const worldPos = new THREE.Vector3();
+      obj.getWorldPosition(worldPos);
+      const relZ = worldPos.z - carWorldPos.z;
       
       if (relZ > 0) {
-        wheels.front.push(wrapper);
+        wheels.front.push(obj);
       } else {
-        wheels.rear.push(wrapper);
+        wheels.rear.push(obj);
       }
     });
     
-    console.log('Передних:', wheels.front.length, 'Задних:', wheels.rear.length);
+    debugInfo += `\nПередних: ${wheels.front.length}\nЗадних: ${wheels.rear.length}\n`;
+    debugInfo += `\nНажми ГАЗ — проверим вращение`;
     
-    // ФАРЫ — смещаем чуть выше и дальше вперёд
+    document.getElementById('debug').textContent = debugInfo;
+    
     function createHeadlight(xPos) {
       const light = new THREE.SpotLight(0xfff0dd, 0, 100, Math.PI / 4.5, 0.5, 1.5);
-      light.position.set(xPos, 0.65, 2.1); // Было 0.5, 1.8 → стало 0.65, 2.1
+      light.position.set(xPos, 0.65, 2.1);
       light.target.position.set(xPos, 0, 40);
       model.add(light);
       model.add(light.target);
@@ -382,7 +357,7 @@ const lightsBtn = document.getElementById('lightsBtn');
 lightsBtn.addEventListener('click', () => {
   lightsOn = !lightsOn;
   lightsBtn.classList.toggle('on', lightsOn);
-  const intensity = lightsOn ? 400 : 0; // Было 200, стало 400
+  const intensity = lightsOn ? 400 : 0;
   headlights.forEach(h => h.intensity = intensity);
   bulbs.forEach(b => {
     b.material.color.setHex(lightsOn ? 0xffffee : 0x333333);
@@ -449,6 +424,7 @@ document.getElementById('startBtn').addEventListener('click', () => {
 const clock = new THREE.Clock();
 const speedEl = document.getElementById('speedVal');
 let steeringAngle = 0;
+let testAxis = 'Z'; // Пробуем ось Z
 
 function animate() {
   requestAnimationFrame(animate);
@@ -493,17 +469,24 @@ function animate() {
   car.position.copy(carPos);
   car.rotation.y = carYaw;
   
-  // ВРАЩЕНИЕ КОЛЁС через обёртки-группы
-  const wheelSpin = speed * dt * 1.2;
-  
-  wheels.rear.forEach(w => {
-    w.rotation.z -= wheelSpin;
-  });
-  
-  wheels.front.forEach(w => {
-    w.rotation.z -= wheelSpin;
-    w.rotation.y = steeringAngle;
-  });
+  // ВРАЩЕНИЕ КОЛЁС — пробуем ось Z
+  if (wheels.front.length > 0 || wheels.rear.length > 0) {
+    const wheelSpin = speed * dt * 1.5;
+    
+    wheels.rear.forEach(w => {
+      if (testAxis === 'Z') w.rotation.z -= wheelSpin;
+      else if (testAxis === 'X') w.rotation.x -= wheelSpin;
+      else if (testAxis === 'Y') w.rotation.y -= wheelSpin;
+    });
+    
+    wheels.front.forEach(w => {
+      if (testAxis === 'Z') w.rotation.z -= wheelSpin;
+      else if (testAxis === 'X') w.rotation.x -= wheelSpin;
+      else if (testAxis === 'Y') w.rotation.y -= wheelSpin;
+      
+      w.rotation.y = steeringAngle;
+    });
+  }
   
   camYaw += (targetYaw - camYaw) * 0.1;
   camPitch += (targetPitch - camPitch) * 0.1;
