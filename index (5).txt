@@ -1,0 +1,405 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Зимняя дорога — твоя машина</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #0a0e1a; font-family: -apple-system, sans-serif; touch-action: none; }
+  #canvas { display: block; width: 100%; height: 100%; }
+  
+  #hud { position: fixed; top: 0; left: 0; right: 0; padding: 15px; color: white; pointer-events: none; z-index: 10; }
+  .hud-row { display: flex; justify-content: space-between; align-items: center; }
+  .speed { font-size: 42px; font-weight: 700; text-shadow: 0 2px 8px rgba(0,0,0,0.6); }
+  .speed small { font-size: 14px; opacity: 0.7; margin-left: 4px; }
+  .info { background: rgba(0,0,0,0.4); padding: 8px 14px; border-radius: 10px; backdrop-filter: blur(10px); font-size: 13px; }
+  
+  #controls { position: fixed; bottom: 20px; left: 0; right: 0; display: flex; justify-content: space-between; padding: 0 20px; z-index: 10; }
+  .btn { width: 70px; height: 70px; border-radius: 50%; background: rgba(255,255,255,0.15); border: 2px solid rgba(255,255,255,0.3); color: white; font-size: 24px; font-weight: bold; backdrop-filter: blur(10px); display: flex; align-items: center; justify-content: center; touch-action: none; }
+  .btn:active { background: rgba(255,255,255,0.35); }
+  .btn.gas { background: rgba(80,200,120,0.3); border-color: rgba(80,200,120,0.6); }
+  .btn.brake { background: rgba(220,60,60,0.3); border-color: rgba(220,60,60,0.6); }
+  
+  #hint { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); background: rgba(0,0,0,0.75); color: white; padding: 20px 30px; border-radius: 15px; text-align: center; z-index: 20; backdrop-filter: blur(10px); }
+  #hint h2 { margin-bottom: 10px; }
+  #hint button { margin-top: 15px; padding: 10px 25px; background: #4a90e2; border: none; color: white; border-radius: 8px; font-size: 16px; cursor: pointer; }
+  
+  #loading { position: fixed; inset: 0; background: #0a0e1a; color: white; display: flex; align-items: center; justify-content: center; flex-direction: column; z-index: 100; font-size: 18px; }
+  .spinner { width: 50px; height: 50px; border: 4px solid rgba(255,255,255,0.2); border-top-color: #4a90e2; border-radius: 50%; animation: spin 1s linear infinite; margin-bottom: 20px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+
+<div id="loading">
+  <div class="spinner"></div>
+  <div>Загружаем твою машину...</div>
+</div>
+
+<div id="hint">
+  <h2>🌨️ Зимняя прогулка</h2>
+  <div>Потяни по экрану, чтобы вертеть камеру вокруг машины</div>
+  <div style="margin-top:8px;opacity:0.7;font-size:13px;">Держи телефон горизонтально</div>
+  <button id="startBtn">Поехали!</button>
+</div>
+
+<div id="hud">
+  <div class="hud-row">
+    <div class="speed"><span id="speedVal">0</span><small>км/ч</small></div>
+    <div class="info">ЗИМНЯЯ ДОРОГА • AWD</div>
+  </div>
+</div>
+
+<div id="controls">
+  <div style="display:flex;gap:15px;">
+    <button class="btn" id="btnLeft">◀</button>
+    <button class="btn" id="btnRight">▶</button>
+  </div>
+  <div style="display:flex;gap:15px;">
+    <button class="btn brake" id="btnBrake">■</button>
+    <button class="btn gas" id="btnGas">▲</button>
+  </div>
+</div>
+
+<canvas id="canvas"></canvas>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+// === СЦЕНА ===
+const canvas = document.getElementById('canvas');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x8fa8c4);
+scene.fog = new THREE.Fog(0x8fa8c4, 30, 120);
+
+const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 500);
+camera.position.set(0, 3, 8);
+
+// === СВЕТ ===
+const ambient = new THREE.AmbientLight(0xb0c4de, 0.6);
+scene.add(ambient);
+
+const sun = new THREE.DirectionalLight(0xfff0d0, 1.2);
+sun.position.set(20, 30, 10);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.camera.left = -40;
+sun.shadow.camera.right = 40;
+sun.shadow.camera.top = 40;
+sun.shadow.camera.bottom = -40;
+sun.shadow.camera.near = 0.5;
+sun.shadow.camera.far = 100;
+scene.add(sun);
+
+// === ЗЕМЛЯ (снег) ===
+const groundGeo = new THREE.PlaneGeometry(400, 400, 50, 50);
+// Немного "взъерошим" вершины для рельефа
+const pos = groundGeo.attributes.position;
+for (let i = 0; i < pos.count; i++) {
+  const x = pos.getX(i), y = pos.getY(i);
+  // Не трогаем полосу дороги (по центру)
+  if (Math.abs(x) > 5) {
+    pos.setZ(i, (Math.sin(x*0.3) + Math.cos(y*0.2)) * 0.3);
+  }
+}
+groundGeo.computeVertexNormals();
+const groundMat = new THREE.MeshStandardMaterial({ color: 0xe8eef5, roughness: 0.95 });
+const ground = new THREE.Mesh(groundGeo, groundMat);
+ground.rotation.x = -Math.PI / 2;
+ground.receiveShadow = true;
+scene.add(ground);
+
+// === ДОРОГА ===
+const roadGeo = new THREE.PlaneGeometry(8, 400);
+const roadMat = new THREE.MeshStandardMaterial({ color: 0x2a2a30, roughness: 0.8 });
+const road = new THREE.Mesh(roadGeo, roadMat);
+road.rotation.x = -Math.PI / 2;
+road.position.y = 0.01;
+road.receiveShadow = true;
+scene.add(road);
+
+// Разметка (пунктир)
+const dashGeo = new THREE.PlaneGeometry(0.2, 2);
+const dashMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+for (let z = -200; z < 200; z += 6) {
+  const dash = new THREE.Mesh(dashGeo, dashMat);
+  dash.rotation.x = -Math.PI / 2;
+  dash.position.set(0, 0.02, z);
+  scene.add(dash);
+}
+
+// === ЁЛКИ ===
+function createTree(x, z) {
+  const tree = new THREE.Group();
+  const trunk = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.15, 0.2, 0.8),
+    new THREE.MeshStandardMaterial({ color: 0x4a2f1a })
+  );
+  trunk.position.y = 0.4;
+  trunk.castShadow = true;
+  tree.add(trunk);
+  
+  for (let i = 0; i < 3; i++) {
+    const cone = new THREE.Mesh(
+      new THREE.ConeGeometry(1.2 - i*0.3, 1.5, 8),
+      new THREE.MeshStandardMaterial({ color: 0x2d5a3d })
+    );
+    cone.position.y = 1.2 + i * 0.9;
+    cone.castShadow = true;
+    tree.add(cone);
+  }
+  
+  // Снег на верхушках
+  const snow = new THREE.Mesh(
+    new THREE.ConeGeometry(0.4, 0.3, 8),
+    new THREE.MeshStandardMaterial({ color: 0xffffff })
+  );
+  snow.position.y = 3.6;
+  tree.add(snow);
+  
+  tree.position.set(x, 0, z);
+  tree.scale.setScalar(0.8 + Math.random() * 0.6);
+  scene.add(tree);
+}
+
+for (let i = 0; i < 60; i++) {
+  const side = Math.random() > 0.5 ? 1 : -1;
+  const x = side * (6 + Math.random() * 30);
+  const z = (Math.random() - 0.5) * 300;
+  createTree(x, z);
+}
+
+// === СНЕГОПАД ===
+const snowCount = 2000;
+const snowGeo = new THREE.BufferGeometry();
+const snowPos = new Float32Array(snowCount * 3);
+for (let i = 0; i < snowCount; i++) {
+  snowPos[i*3] = (Math.random() - 0.5) * 100;
+  snowPos[i*3+1] = Math.random() * 50;
+  snowPos[i*3+2] = (Math.random() - 0.5) * 100;
+}
+snowGeo.setAttribute('position', new THREE.BufferAttribute(snowPos, 3));
+const snowMat = new THREE.PointsMaterial({ color: 0xffffff, size: 0.15, transparent: true, opacity: 0.8 });
+const snow = new THREE.Points(snowGeo, snowMat);
+scene.add(snow);
+
+// === МАШИНА (заглушка до загрузки .glb) ===
+const car = new THREE.Group();
+scene.add(car);
+
+// Временная коробка-заглушка
+const placeholder = new THREE.Mesh(
+  new THREE.BoxGeometry(1.8, 0.8, 4),
+  new THREE.MeshStandardMaterial({ color: 0xcc0000, metalness: 0.6, roughness: 0.3 })
+);
+placeholder.position.y = 0.6;
+placeholder.castShadow = true;
+car.add(placeholder);
+
+// === ЗАГРУЗКА ТВОЕЙ .glb МОДЕЛИ ===
+const loader = new GLTFLoader();
+loader.load(
+  'car.glb',  // ← ИМЯ ФАЙЛА. Положи свою модель рядом с index.html под этим именем
+  (gltf) => {
+    // Убираем заглушку
+    car.remove(placeholder);
+    
+    const model = gltf.scene;
+    
+    // Авто-масштаб и центрирование
+    const box = new THREE.Box3().setFromObject(model);
+    const size = box.getSize(new THREE.Vector3());
+    const center = box.getCenter(new THREE.Vector3());
+    
+    // Нормализуем размер: пусть длина машины будет ~4.5 метра
+    const targetLength = 4.5;
+    const scale = targetLength / Math.max(size.x, size.z);
+    model.scale.setScalar(scale);
+    
+    // Ставим на землю
+    model.position.y = -box.min.y * scale;
+    model.position.x = -center.x * scale;
+    model.position.z = -center.z * scale;
+    
+    // Включаем тени для всех мешей
+    model.traverse((child) => {
+      if (child.isMesh) {
+        child.castShadow = true;
+        child.receiveShadow = true;
+      }
+    });
+    
+    car.add(model);
+    
+    // Прячем экран загрузки
+    document.getElementById('loading').style.display = 'none';
+    console.log('✅ Машина загружена!');
+  },
+  (progress) => {
+    // Прогресс загрузки
+    if (progress.total) {
+      const pct = Math.round((progress.loaded / progress.total) * 100);
+      document.querySelector('#loading div:last-child').textContent = `Загрузка: ${pct}%`;
+    }
+  },
+  (error) => {
+    console.error('❌ Ошибка загрузки модели:', error);
+    document.querySelector('#loading div:last-child').textContent = '❌ Не удалось загрузить car.glb. Проверь имя файла и путь.';
+  }
+);
+
+// === УПРАВЛЕНИЕ КАМЕРОЙ (тач/мышь) ===
+let camYaw = 0, camPitch = 0.2;
+let targetYaw = 0, targetPitch = 0.2;
+let isDragging = false;
+let lastX = 0, lastY = 0;
+
+canvas.addEventListener('pointerdown', (e) => {
+  isDragging = true;
+  lastX = e.clientX;
+  lastY = e.clientY;
+});
+window.addEventListener('pointerup', () => isDragging = false);
+window.addEventListener('pointermove', (e) => {
+  if (!isDragging) return;
+  const dx = e.clientX - lastX;
+  const dy = e.clientY - lastY;
+  targetYaw -= dx * 0.005;
+  targetPitch = Math.max(-0.3, Math.min(1.2, targetPitch - dy * 0.005));
+  lastX = e.clientX;
+  lastY = e.clientY;
+});
+
+// === УПРАВЛЕНИЕ МАШИНОЙ ===
+const input = { gas: false, brake: false, left: false, right: false };
+let speed = 0;
+let carYaw = 0;
+const carPos = new THREE.Vector3(0, 0, 0);
+
+function bindBtn(id, key) {
+  const btn = document.getElementById(id);
+  const on = () => input[key] = true;
+  const off = () => input[key] = false;
+  btn.addEventListener('pointerdown', on);
+  btn.addEventListener('pointerup', off);
+  btn.addEventListener('pointerleave', off);
+  btn.addEventListener('pointercancel', off);
+}
+bindBtn('btnGas', 'gas');
+bindBtn('btnBrake', 'brake');
+bindBtn('btnLeft', 'left');
+bindBtn('btnRight', 'right');
+
+// Клавиатура для ПК
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowUp' || e.key === 'w') input.gas = true;
+  if (e.key === 'ArrowDown' || e.key === 's') input.brake = true;
+  if (e.key === 'ArrowLeft' || e.key === 'a') input.left = true;
+  if (e.key === 'ArrowRight' || e.key === 'd') input.right = true;
+});
+window.addEventListener('keyup', (e) => {
+  if (e.key === 'ArrowUp' || e.key === 'w') input.gas = false;
+  if (e.key === 'ArrowDown' || e.key === 's') input.brake = false;
+  if (e.key === 'ArrowLeft' || e.key === 'a') input.left = false;
+  if (e.key === 'ArrowRight' || e.key === 'd') input.right = false;
+});
+
+// === СКРЫТИЕ ПОДСКАЗКИ ===
+document.getElementById('startBtn').addEventListener('click', () => {
+  document.getElementById('hint').style.display = 'none';
+});
+
+// === ЦИКЛ АНИМАЦИИ ===
+const clock = new THREE.Clock();
+const speedEl = document.getElementById('speedVal');
+
+function animate() {
+  requestAnimationFrame(animate);
+  const dt = Math.min(clock.getDelta(), 0.05);
+  
+  // Физика машины
+  const accel = 8;
+  const brakeForce = 15;
+  const friction = 3;
+  const maxSpeed = 25; // м/с (~90 км/ч)
+  const turnSpeed = 1.5;
+  
+  if (input.gas) speed += accel * dt;
+  else if (input.brake) speed -= brakeForce * dt;
+  else speed -= Math.sign(speed) * friction * dt;
+  
+  speed = Math.max(-maxSpeed * 0.4, Math.min(maxSpeed, speed));
+  if (Math.abs(speed) < 0.1 && !input.gas && !input.brake) speed = 0;
+  
+  if (Math.abs(speed) > 0.5) {
+    const turnDir = speed > 0 ? 1 : -1;
+    if (input.left) carYaw += turnSpeed * dt * turnDir;
+    if (input.right) carYaw -= turnSpeed * dt * turnDir;
+  }
+  
+  // Движение
+  carPos.x -= Math.sin(carYaw) * speed * dt;
+  carPos.z -= Math.cos(carYaw) * speed * dt;
+  
+  car.position.copy(carPos);
+  car.rotation.y = carYaw;
+  
+  // Камера следует за машиной
+  camYaw += (targetYaw - camYaw) * 0.1;
+  camPitch += (targetPitch - camPitch) * 0.1;
+  
+  const camDist = 7;
+  const camHeight = 2.5;
+  const camX = carPos.x + Math.sin(carYaw + camYaw) * camDist * Math.cos(camPitch);
+  const camZ = carPos.z + Math.cos(carYaw + camYaw) * camDist * Math.cos(camPitch);
+  const camY = carPos.y + camHeight + Math.sin(camPitch) * camDist;
+  
+  camera.position.set(camX, camY, camZ);
+  camera.lookAt(carPos.x, carPos.y + 1, carPos.z);
+  
+  // Снег падает
+  const sp = snow.geometry.attributes.position;
+  for (let i = 0; i < snowCount; i++) {
+    let y = sp.getY(i) - dt * 3;
+    if (y < 0) y = 50;
+    sp.setY(i, y);
+    sp.setX(i, sp.getX(i) + Math.sin(Date.now()*0.001 + i) * dt * 0.5);
+  }
+  sp.needsUpdate = true;
+  snow.position.x = carPos.x;
+  snow.position.z = carPos.z;
+  
+  // HUD
+  speedEl.textContent = Math.round(Math.abs(speed) * 3.6);
+  
+  renderer.render(scene, camera);
+}
+animate();
+
+// === РЕСАЙЗ ===
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+</script>
+</body>
+</html>
