@@ -25,7 +25,8 @@ export function createCar(scene) {
     steeringAngle: 0,
     carPos: new THREE.Vector3(0, 0, 0),
     input: { gas: false, brake: false, left: false, right: false },
-    modelLoaded: false
+    modelLoaded: false,
+    steeringWheel: null // Руль внутри машины
   };
 
   // Статус загрузки
@@ -137,6 +138,39 @@ export function createCar(scene) {
     });
     state.wheels.rear = rearPivots;
 
+    // === РУЛЬ ВНУТРИ МАШИНЫ ===
+    const steeringWheelGroup = new THREE.Group();
+    steeringWheelGroup.position.set(0, 0.9, -0.5); // Позиция руля в кабине
+    
+    // Обод руля
+    const rimGeo = new THREE.TorusGeometry(0.25, 0.03, 8, 24);
+    const rimMat = new THREE.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.7 });
+    const rim = new THREE.Mesh(rimGeo, rimMat);
+    rim.rotation.x = Math.PI / 2;
+    steeringWheelGroup.add(rim);
+    
+    // Спицы руля
+    const spokeGeo = new THREE.BoxGeometry(0.04, 0.04, 0.2);
+    const spokeMat = new THREE.MeshStandardMaterial({ color: 0x2a2a2a });
+    const spoke1 = new THREE.Mesh(spokeGeo, spokeMat);
+    spoke1.position.set(0, 0, -0.1);
+    steeringWheelGroup.add(spoke1);
+    
+    const spoke2 = new THREE.Mesh(spokeGeo, spokeMat);
+    spoke2.position.set(0, 0, 0.1);
+    spoke2.rotation.y = Math.PI / 2;
+    steeringWheelGroup.add(spoke2);
+    
+    // Центральная часть
+    const centerGeo = new THREE.CylinderGeometry(0.08, 0.08, 0.05, 16);
+    const centerMat = new THREE.MeshStandardMaterial({ color: 0x333333 });
+    const center = new THREE.Mesh(centerGeo, centerMat);
+    center.rotation.x = Math.PI / 2;
+    steeringWheelGroup.add(center);
+    
+    model.add(steeringWheelGroup);
+    state.steeringWheel = steeringWheelGroup;
+
     // Фары
     function createHeadlight(xPos) {
       const light = new THREE.SpotLight(0xfff0dd, 0, 120, Math.PI / 4.5, 0.5, 1.5);
@@ -243,6 +277,11 @@ export function createCar(scene) {
       p.rotation.x += spin;
       p.rotation.y = state.steeringAngle;
     });
+
+    // Вращение руля внутри машины
+    if (state.steeringWheel) {
+      state.steeringWheel.rotation.y = state.steeringAngle * 2; // Усиленное вращение для видимости
+    }
   }
 
   // === ПЕРЕКЛЮЧЕНИЕ ФАР ===
