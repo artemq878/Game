@@ -1,15 +1,18 @@
 import * as THREE from 'three';
+import { createCar } from './car.js';
 
 const debug = document.getElementById('debug');
 debug.textContent = '✅ main.js стартовал';
 
 // === РЕНДЕРЕР ===
 const canvas = document.getElementById('canvas');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.1;
 
 // === СЦЕНА ===
 const scene = new THREE.Scene();
@@ -27,6 +30,7 @@ sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
 sun.shadow.camera.left = -50; sun.shadow.camera.right = 50;
 sun.shadow.camera.top = 50; sun.shadow.camera.bottom = -50;
+sun.shadow.camera.near = 0.5; sun.shadow.camera.far = 150;
 scene.add(sun);
 scene.add(new THREE.HemisphereLight(0x87ceeb, 0xf0f8ff, 0.8));
 
@@ -61,80 +65,22 @@ for (let z = -300; z < 300; z += 8) {
 
 debug.textContent += '\n✅ Сцена готова';
 
-// === МАШИНА (встроена сюда, без car.js) ===
-const carGroup = new THREE.Group();
-scene.add(carGroup);
+// === МАШИНА ===
+const car = createCar(scene);
+debug.textContent += '\n✅ Машина создана';
 
-const carBody = new THREE.Mesh(
-  new THREE.BoxGeometry(1.8, 0.8, 4),
-  new THREE.MeshStandardMaterial({ color: 0xcc0000, metalness: 0.7, roughness: 0.3 })
-);
-carBody.position.y = 0.6;
-carBody.castShadow = true;
-carGroup.add(carBody);
-
-const state = {
-  speed: 0, carYaw: 0, steeringAngle: 0,
-  carPos: new THREE.Vector3(0, 0, 0),
-  input: { gas: false, brake: false, left: false, right: false },
-  lightsOn: false, headlights: [], bulbs: []
-};
-
-// Загрузка реальной модели (если car.glb есть)
-import('three/addons/loaders/GLTFLoader.js').then(mod => {
-  const loader = new mod.GLTFLoader();
-  loader.load('car.glb', (gltf) => {
-    carGroup.remove(carBody);
-    const model = gltf.scene;
-    const box = new THREE.Box3().setFromObject(model);
-    const size = box.getSize(new THREE.Vector3());
-    const center = box.getCenter(new THREE.Vector3());
-    const scale = 4.5 / Math.max(size.x, size.z);
-    model.scale.setScalar(scale);
-    model.position.y = -box.min.y * scale;
-    model.position.x = -center.x * scale;
-    model.position.z = -center.z * scale;
-    model.traverse(c => { if (c.isMesh) { c.castShadow = true; c.receiveShadow = true; } });
-    carGroup.add(model);
-    debug.textContent += '\n✅ Модель BMW загружена';
-  }, undefined, (err) => {
-    debug.textContent += '\n⚠️ car.glb не найден, играю с кубом';
-  });
-});
-
-// === КНОПКИ УПРАВЛЕНИЯ ===
-function bindBtn(id, key) {
-  const btn = document.getElementById(id);
-  if (!btn) return;
-  btn.addEventListener('pointerdown', () => state.input[key] = true);
-  btn.addEventListener('pointerup', () => state.input[key] = false);
-  btn.addEventListener('pointerleave', () => state.input[key] = false);
-  btn.addEventListener('pointercancel', () => state.input[key] = false);
-}
-bindBtn('btnGas', 'gas');
-bindBtn('btnBrake', 'brake');
-bindBtn('btnLeft', 'left');
-bindBtn('btnRight', 'right');
-
-window.addEventListener('keydown', (e) => {
-  if (e.key === 'ArrowUp' || e.key === 'w') state.input.gas = true;
-  if (e.key === 'ArrowDown' || e.key === 's') state.input.brake = true;
-  if (e.key === 'ArrowLeft' || e.key === 'a') state.input.left = true;
-  if (e.key === 'ArrowRight' || e.key === 'd') state.input.right = true;
-});
-window.addEventListener('keyup', (e) => {
-  if (e.key === 'ArrowUp' || e.key === 'w') state.input.gas = false;
-  if (e.key === 'ArrowDown' || e.key === 's') state.input.brake = false;
-  if (e.key === 'ArrowLeft' || e.key === 'a') state.input.left = false;
-  if (e.key === 'ArrowRight' || e.key === 'd') state.input.right = false;
-});
-
-// === КАМЕРА ===
+// === ВИДЫ КАМЕРЫ ===
 const cameraModes = ['third', 'first', 'side'];
 let currentCameraMode = 0;
 let camYaw = 0, camPitch = 0.2, targetYaw = 0, targetPitch = 0.2;
-let isDragging = false, lastX = 0, lastY = 0;
 
+function switchCamera() {
+  currentCameraMode = (currentCameraMode + 1) % cameraModes.length;
+  targetYaw = 0; targetPitch = 0.2; camYaw = 0; camPitch = 0.2;
+}
+
+// === СВАЙПЫ ===
+let isDragging = false, lastX = 0, lastY = 0;
 canvas.addEventListener('pointerdown', (e) => { isDragging = true; lastX = e.clientX; lastY = e.clientY; });
 window.addEventListener('pointerup', () => isDragging = false);
 window.addEventListener('pointermove', (e) => {
@@ -144,17 +90,11 @@ window.addEventListener('pointermove', (e) => {
   lastX = e.clientX; lastY = e.clientY;
 });
 
-function switchCamera() {
-  currentCameraMode = (currentCameraMode + 1) % cameraModes.length;
-  targetYaw = 0; targetPitch = 0.2; camYaw = 0; camPitch = 0.2;
-}
-
 // === КНОПКИ HUD ===
 document.getElementById('lightsBtn').addEventListener('click', (e) => {
   e.stopPropagation();
-  state.lightsOn = !state.lightsOn;
-  e.currentTarget.classList.toggle('on', state.lightsOn);
-  state.headlights.forEach(h => h.intensity = state.lightsOn ? 600 : 0);
+  const isOn = car.toggleLights();
+  e.currentTarget.classList.toggle('on', isOn);
 });
 
 document.getElementById('cameraBtn').addEventListener('click', (e) => {
@@ -162,10 +102,54 @@ document.getElementById('cameraBtn').addEventListener('click', (e) => {
   switchCamera();
 });
 
+// === ПАУЗА ===
+let isPaused = false;
 document.getElementById('pauseBtn').addEventListener('click', (e) => {
   e.stopPropagation();
-  debug.textContent = '⏸ Пауза (меню пока заглушка)';
+  isPaused = true;
+  document.getElementById('pauseMenu').style.display = 'flex';
 });
+
+document.getElementById('resumeBtn').addEventListener('click', () => {
+  isPaused = false;
+  document.getElementById('pauseMenu').style.display = 'none';
+});
+
+document.getElementById('respawnBtn').addEventListener('click', () => {
+  car.getState().carPos.set(0, 0, 0);
+  car.getState().speed = 0;
+  car.getState().carYaw = 0;
+  isPaused = false;
+  document.getElementById('pauseMenu').style.display = 'none';
+});
+
+document.getElementById('settingsBtn').addEventListener('click', () => {
+  document.getElementById('settingsMenu').style.display = 'flex';
+});
+
+document.getElementById('backBtn').addEventListener('click', () => {
+  document.getElementById('settingsMenu').style.display = 'none';
+});
+
+// === FPS ===
+const showFpsCheckbox = document.getElementById('showFps');
+const fpsCounter = document.getElementById('fpsCounter');
+const fpsEl = document.getElementById('fpsVal');
+showFpsCheckbox.addEventListener('change', (e) => {
+  fpsCounter.style.display = e.target.checked ? 'block' : 'none';
+});
+
+let frameCount = 0;
+let lastFpsTime = performance.now();
+function updateFps() {
+  frameCount++;
+  const now = performance.now();
+  if (now - lastFpsTime >= 1000) {
+    fpsEl.textContent = frameCount;
+    frameCount = 0;
+    lastFpsTime = now;
+  }
+}
 
 // === СТАРТ ===
 document.getElementById('startBtn').addEventListener('click', () => {
@@ -179,32 +163,18 @@ const speedEl = document.getElementById('speedVal');
 
 function animate() {
   requestAnimationFrame(animate);
-  const dt = Math.min(clock.getDelta(), 0.05);
+  updateFps();
 
-  if (state.input.gas) state.speed += 10 * dt;
-  else if (state.input.brake) state.speed -= 18 * dt;
-  else state.speed -= Math.sign(state.speed) * 4 * dt;
-  state.speed = Math.max(-12, Math.min(30, state.speed));
-  if (Math.abs(state.speed) < 0.1 && !state.input.gas && !state.input.brake) state.speed = 0;
-
-  const maxSteer = 0.5;
-  if (state.input.left) state.steeringAngle = Math.min(maxSteer, state.steeringAngle + 3 * dt);
-  else if (state.input.right) state.steeringAngle = Math.max(-maxSteer, state.steeringAngle - 3 * dt);
-  else if (Math.abs(state.steeringAngle) > 0.01) state.steeringAngle -= Math.sign(state.steeringAngle) * 1.5 * dt;
-  else state.steeringAngle = 0;
-
-  if (Math.abs(state.speed) > 0.5) {
-    const dir = state.speed > 0 ? 1 : -1;
-    if (state.input.left) state.carYaw += 1.8 * dt * dir;
-    if (state.input.right) state.carYaw -= 1.8 * dt * dir;
+  if (isPaused) {
+    renderer.render(scene, camera);
+    return;
   }
 
-  state.carPos.x += Math.sin(state.carYaw) * state.speed * dt;
-  state.carPos.z += Math.cos(state.carYaw) * state.speed * dt;
-  carGroup.position.copy(state.carPos);
-  carGroup.rotation.y = state.carYaw;
+  const dt = Math.min(clock.getDelta(), 0.05);
+  car.update(dt);
 
-  const pos = state.carPos, yaw = state.carYaw;
+  const pos = car.getPos();
+  const yaw = car.getYaw();
   camYaw += (targetYaw - camYaw) * 0.15;
   camPitch += (targetPitch - camPitch) * 0.15;
   const mode = cameraModes[currentCameraMode];
@@ -227,7 +197,7 @@ function animate() {
     camera.lookAt(pos.x, pos.y + 1, pos.z);
   }
 
-  speedEl.textContent = Math.round(Math.abs(state.speed) * 3.6);
+  speedEl.textContent = Math.round(Math.abs(car.getState().speed) * 3.6);
   renderer.render(scene, camera);
 }
 animate();
