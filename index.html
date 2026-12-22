@@ -251,7 +251,15 @@ loader.load(
     
     // Прячем экран загрузки
     document.getElementById('loading').style.display = 'none';
-    console.log('✅ Машина загружена!');
+    let lines = ['--- ИЕРАРХИЯ МОДЕЛИ ---'];
+model.traverse(c => {
+  const t = c.isMesh ? 'MESH ' : (c.isGroup ? 'GRP  ' : 'OBJ  ');
+  lines.push(t + (c.name || '(без имени)'));
+});
+const info = document.createElement('div');
+info.style.cssText = 'position:fixed;top:10px;left:10px;background:rgba(0,0,0,0.9);color:#0f0;padding:12px;font:11px monospace;z-index:999;max-height:85vh;overflow:auto;white-space:pre;';
+info.textContent = lines.join('\n');
+document.body.appendChild(info);
   },
   (progress) => {
     // Прогресс загрузки
