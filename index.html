@@ -241,7 +241,8 @@ loader.load(
     model.position.x = -center.x * scale;
     model.position.z = -center.z * scale;
     
-    model.rotation.y = Math.PI;
+    // УБРАЛИ разворот модели — теперь машина смотрит в исходном направлении
+    // model.rotation.y = Math.PI; — УДАЛЕНО
     
     const wheelParts = [];
     model.traverse((child) => {
@@ -257,8 +258,7 @@ loader.load(
       }
     });
     
-    // Определяем передние и задние колёса по позиции
-    // После разворота модели: передние колёса имеют меньший Z в мировых координатах
+    // Определяем передние и задние колёса
     const carWorldPos = new THREE.Vector3();
     car.getWorldPosition(carWorldPos);
     
@@ -267,9 +267,8 @@ loader.load(
       part.getWorldPosition(worldPos);
       const relZ = worldPos.z - carWorldPos.z;
       
-      // Передние колёса: relZ < 0 (ближе к "носу" машины)
-      // Задние колёса: relZ > 0 (ближе к "хвосту" машины)
-      if (relZ < 0) {
+      // Теперь перед машины смотрит в +Z, значит передние колёса имеют больший Z
+      if (relZ > 0) {
         wheels.front.push(part);
       } else {
         wheels.rear.push(part);
@@ -278,10 +277,11 @@ loader.load(
     
     console.log('Передних колёс:', wheels.front.length, 'Задних колёс:', wheels.rear.length);
     
+    // ФАРЫ — ставим спереди машины (в +Z, так как перед теперь смотрит в +Z)
     function createHeadlight(xPos) {
       const light = new THREE.SpotLight(0xfff0dd, 0, 80, Math.PI / 5, 0.5, 1.5);
-      light.position.set(xPos, 0.5, -1.8);
-      light.target.position.set(xPos, 0, -30);
+      light.position.set(xPos, 0.5, 1.8); // +1.8 вместо -1.8
+      light.target.position.set(xPos, 0, 30); // +30 вместо -30
       model.add(light);
       model.add(light.target);
       headlights.push(light);
@@ -393,7 +393,7 @@ function animate() {
   const friction = 3;
   const maxSpeed = 25;
   const turnSpeed = 1.5;
-  const maxSteering = 0.5; // ~30 градусов
+  const maxSteering = 0.5;
   const steeringSpeed = 2.5;
   
   if (input.gas) speed += accel * dt;
@@ -403,13 +403,11 @@ function animate() {
   speed = Math.max(-maxSpeed * 0.4, Math.min(maxSpeed, speed));
   if (Math.abs(speed) < 0.1 && !input.gas && !input.brake) speed = 0;
   
-  // Поворот передних колёс
   if (input.left) {
     steeringAngle = Math.min(maxSteering, steeringAngle + steeringSpeed * dt);
   } else if (input.right) {
     steeringAngle = Math.max(-maxSteering, steeringAngle - steeringSpeed * dt);
   } else {
-    // Возврат в центр
     if (Math.abs(steeringAngle) > 0.01) {
       steeringAngle -= Math.sign(steeringAngle) * steeringSpeed * dt * 0.5;
     } else {
@@ -423,25 +421,22 @@ function animate() {
     if (input.right) carYaw -= turnSpeed * dt * turnDir;
   }
   
-  carPos.x -= Math.sin(carYaw) * speed * dt;
-  carPos.z -= Math.cos(carYaw) * speed * dt;
+  // ИЗМЕНИЛИ направление движения: теперь машина едет в +Z при газе
+  carPos.x += Math.sin(carYaw) * speed * dt;
+  carPos.z += Math.cos(carYaw) * speed * dt;
   
   car.position.copy(carPos);
   car.rotation.y = carYaw;
   
-  // ВРАЩЕНИЕ КОЛЁС
-  // При движении вперёд (speed > 0): колёса крутятся назад (отрицательное вращение)
-  // При движении назад (speed < 0): колёса крутятся вперёд (положительное вращение)
+  // ВРАЩЕНИЕ КОЛЁС — пробуем ось Z вместо X
   const wheelSpin = speed * dt * 0.8;
   
-  // Задние колёса — только вращение
   wheels.rear.forEach(w => {
-    w.rotation.x -= wheelSpin;
+    w.rotation.z -= wheelSpin; // Изменили с X на Z
   });
   
-  // Передние колёса — вращение + поворот
   wheels.front.forEach(w => {
-    w.rotation.x -= wheelSpin;
+    w.rotation.z -= wheelSpin; // Изменили с X на Z
     w.rotation.y = steeringAngle;
   });
   
