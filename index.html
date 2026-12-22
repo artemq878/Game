@@ -84,7 +84,6 @@ scene.fog = new THREE.Fog(0x9ab0c8, 30, 120);
 
 const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 500);
 
-// === ЯРКИЙ СВЕТ ===
 const ambient = new THREE.AmbientLight(0xe0e8f0, 1.5);
 scene.add(ambient);
 const sun = new THREE.DirectionalLight(0xfff8e8, 2.5);
@@ -101,7 +100,6 @@ scene.add(fillLight);
 const hemi = new THREE.HemisphereLight(0xb0c4de, 0xe8eef5, 0.8);
 scene.add(hemi);
 
-// Земля
 const groundGeo = new THREE.PlaneGeometry(400, 400, 50, 50);
 const pos = groundGeo.attributes.position;
 for (let i = 0; i < pos.count; i++) {
@@ -114,7 +112,6 @@ ground.rotation.x = -Math.PI / 2;
 ground.receiveShadow = true;
 scene.add(ground);
 
-// Дорога
 const road = new THREE.Mesh(new THREE.PlaneGeometry(8, 400), new THREE.MeshStandardMaterial({ color: 0x3a3a42, roughness: 0.8 }));
 road.rotation.x = -Math.PI / 2; road.position.y = 0.01; road.receiveShadow = true;
 scene.add(road);
@@ -126,7 +123,6 @@ for (let z = -200; z < 200; z += 6) {
   scene.add(d);
 }
 
-// Ёлки
 function createTree(x, z) {
   const tree = new THREE.Group();
   const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.2, 0.8), new THREE.MeshStandardMaterial({ color: 0x4a2f1a }));
@@ -146,7 +142,6 @@ for (let i = 0; i < 60; i++) {
   createTree(side * (6 + Math.random() * 30), (Math.random() - 0.5) * 300);
 }
 
-// Снег
 const snowCount = 2000;
 const snowGeo = new THREE.BufferGeometry();
 const snowPos = new Float32Array(snowCount * 3);
@@ -185,7 +180,7 @@ loader.load('car.glb', (gltf) => {
   model.position.x = -center.x * scale;
   model.position.z = -center.z * scale;
   
-  // === ИЩЁМ КОЛЁСА ПО ВСЕМ ОБЪЕКТАМ (не только mesh!) ===
+  // Ищем колёса по всем объектам
   const wheelNodes = [];
   model.traverse((child) => {
     if (child.isMesh) { child.castShadow = true; child.receiveShadow = true; }
@@ -198,9 +193,8 @@ loader.load('car.glb', (gltf) => {
   });
   
   let dbg = `Найдено узлов колёс: ${wheelNodes.length}\n`;
-  dbg += 'Имена: ' + wheelNodes.slice(0, 8).map(n => n.name).join(', ') + '\n';
   
-  // Группируем по позиции (кластеризация)
+  // Группируем по позиции
   const clusters = [];
   const used = new Set();
   wheelNodes.forEach((node, i) => {
@@ -218,29 +212,38 @@ loader.load('car.glb', (gltf) => {
   
   dbg += `Кластеров (колёс): ${clusters.length}\n`;
   
-  // Для каждого кластера — pivot-группа
+  // === ИСПРАВЛЕНИЕ: создаём pivot с НУЛЕВЫМ вращением ===
+  // Локальные оси pivot = осям модели, поэтому поворот по Y = поворот руля без "восьмёрки"
   clusters.forEach(cluster => {
-    const c = new THREE.Vector3();
-    cluster.forEach(n => { const w = new THREE.Vector3(); n.getWorldPosition(w); c.add(w); });
-    c.divideScalar(cluster.length);
+    // Центр в МИРОВЫХ координатах
+    const worldCenter = new THREE.Vector3();
+    cluster.forEach(n => { const w = new THREE.Vector3(); n.getWorldPosition(w); worldCenter.add(w); });
+    worldCenter.divideScalar(cluster.length);
     
+    // Переводим в ЛОКАЛЬНЫЕ координаты модели
+    const localCenter = model.worldToLocal(worldCenter.clone());
+    
+    // Создаём pivot с нулевым вращением (ориентация = ориентации модели)
     const pivot = new THREE.Group();
-    pivot.position.copy(c);
+    pivot.position.copy(localCenter);
+    // pivot.rotation = (0, 0, 0) по умолчанию — это ключ к исправлению "восьмёрки"!
     model.add(pivot);
     
+    // Перемещаем детали внутрь pivot
     cluster.forEach(n => {
       const wPos = new THREE.Vector3(); n.getWorldPosition(wPos);
       const wQuat = new THREE.Quaternion(); n.getWorldQuaternion(wQuat);
       const wScale = new THREE.Vector3(); n.getWorldScale(wScale);
       n.parent.remove(n);
       pivot.add(n);
-      n.position.copy(wPos).sub(c);
+      // Позиция относительно pivot (в мировых координатах, т.к. pivot.rotation = 0)
+      n.position.copy(wPos).sub(worldCenter);
       n.quaternion.copy(wQuat);
       n.scale.copy(wScale);
     });
     
-    const relZ = c.z;
-    if (relZ > 0) wheels.front.push(pivot);
+    // Переднее/заднее по локальной Z
+    if (localCenter.z > 0) wheels.front.push(pivot);
     else wheels.rear.push(pivot);
   });
   
@@ -248,7 +251,7 @@ loader.load('car.glb', (gltf) => {
   dbg += 'Нажми ГАЗ';
   document.getElementById('debug').textContent = dbg;
   
-  // ФАРЫ — чуть ниже и ближе к краям
+  // Фары
   function createHeadlight(xPos) {
     const light = new THREE.SpotLight(0xfff0dd, 0, 120, Math.PI / 4.5, 0.5, 1.5);
     light.position.set(xPos, 0.55, 2.0);
@@ -354,10 +357,17 @@ function animate() {
   car.position.copy(carPos);
   car.rotation.y = carYaw;
   
-  // === ВРАЩЕНИЕ КОЛЁС ЧЕРЕЗ PIVOT ===
+  // === ВРАЩЕНИЕ КОЛЁС ===
   const spin = speed * dt * 1.5;
-  wheels.rear.forEach(p => { p.rotation.x -= spin; });
-  wheels.front.forEach(p => { p.rotation.x -= spin; p.rotation.y = steeringAngle; });
+  
+  // Задние: инвертировал знак (теперь крутятся в правильную сторону)
+  wheels.rear.forEach(p => { p.rotation.x += spin; });
+  
+  // Передние: инвертировал вращение + инвертировал поворот руля
+  wheels.front.forEach(p => { 
+    p.rotation.x += spin; 
+    p.rotation.y = -steeringAngle; // Инвертировано: вправо = вправо
+  });
   
   camYaw += (targetYaw - camYaw) * 0.1;
   camPitch += (targetPitch - camPitch) * 0.1;
